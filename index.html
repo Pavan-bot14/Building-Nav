@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Indoor Navigation</title>
+<meta name="claude:search" content="Indoor building navigation tool with an in-app QR scanner and two search bars, From and To. Scan a QR code on any floor to fill From, search for a destination such as a shop on another floor, and get step-by-step directions. Includes a printable QR generator. Similar to a mall wayfinding kiosk.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1b1f24;--muted:#5d6670;--accent:#0b7a4b;--line:#dfe3e8;--at:#fff;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171a;--card:#1e2328;--text:#eceff2;--muted:#9aa4ae;--accent:#3ecf8e;--line:#323a42;--at:#06170f}}
+:root[data-theme="dark"]{--bg:#14171a;--card:#1e2328;--text:#eceff2;--muted:#9aa4ae;--accent:#3ecf8e;--line:#323a42;--at:#06170f}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:480px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:16px}
+button{width:100%;margin-top:12px;padding:13px;border:0;border-radius:10px;background:var(--accent);color:var(--at);font-size:16px;font-weight:600}
+button.alt{background:transparent;color:var(--accent);border:1.5px solid var(--accent)}
+.sb{position:relative}
+.list{position:absolute;left:0;right:0;top:100%;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;max-height:220px;overflow:auto;margin-top:4px;display:none}
+.list div{padding:11px 12px;border-bottom:1px solid var(--line)}
+.list div:last-child{border:0}
+.list small{color:var(--muted);display:block}
+.chk{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:15px}
+.chk input{width:auto}
+#reader{width:100%;border-radius:10px;overflow:hidden;margin-top:10px}
+#msg{font-size:14px;color:var(--muted);margin-top:8px}
+ol{list-style:none;padding:0;margin:0;counter-reset:s}
+li{counter-increment:s;display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+li:last-child{border:0}
+li::before{content:counter(s);flex:none;width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--at);font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.sum{font-weight:600;margin-bottom:6px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.qr{text-align:center;font-size:13px}
+.qr img{width:100%;max-width:150px;image-rendering:pixelated;background:#fff;padding:6px;border-radius:8px}
+summary{font-weight:600;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>📍 Find your way</h1>
+
+<div class="card">
+  <button class="alt" id="scan" style="margin-top:0">📷 Scan QR to set my location</button>
+  <div id="reader" hidden></div>
+  <div id="msg"></div>
+
+  <label for="from">From</label>
+  <div class="sb"><input id="from" placeholder="Search where you are…" autocomplete="off"><div class="list" id="fl"></div></div>
+
+  <label for="to">Where to</label>
+  <div class="sb"><input id="to" placeholder="Search destination…" autocomplete="off"><div class="list" id="tl"></div></div>
+
+  <label class="chk"><input type="checkbox" id="acc"> Lift only (step-free)</label>
+  <button id="go">Show directions</button>
+</div>
+
+<div class="card" id="out" hidden></div>
+
+<div class="card">
+  <details>
+    <summary>Admin: print QR codes</summary>
+    <label for="base">Your app’s public link</label>
+    <input id="base">
+    <button id="mk">Generate QR codes</button>
+    <div class="grid" id="qrs" style="margin-top:12px"></div>
+  </details>
+</div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+/* ===== EDIT THIS: your building data ===== */
+const FLOORS = {1:"Ground floor",2:"2nd floor",3:"3rd floor",4:"4th floor"};
+const PLACES = [
+  {id:"entrance",  name:"Main Entrance",   floor:1, hint:"straight ahead of the lift lobby, 10 steps"},
+  {id:"starbucks", name:"Starbucks",       floor:1, hint:"20 steps to the left of the lift lobby"},
+  {id:"pharmacy",  name:"Pharmacy",        floor:2, hint:"15 steps to the right of the lift lobby"},
+  {id:"books",     name:"Bookstore",       floor:2, hint:"25 steps to the left of the lift lobby"},
+  {id:"icecream",  name:"Ice Cream Store", floor:3, hint:"30 steps straight from the lift lobby, on your right"},
+  {id:"foodcourt", name:"Food Court",      floor:3, hint:"20 steps to the left of the lift lobby"},
+  {id:"gym",       name:"Gym",             floor:4, hint:"on your right as you leave the lift lobby"}
+];
+/* ========================================= */
+
+const $ = id => document.getElementById(id);
+const byId = id => PLACES.find(p => p.id === id);
+const fl = n => FLOORS[n] || ("Floor " + n);
+const sel = {from:null, to:null};
+
+function searchBox(key, inputEl, listEl){
+  const show = () => {
+    const q = inputEl.value.trim().toLowerCase();
+    const m = PLACES.filter(p => !q || p.name.toLowerCase().includes(q) || fl(p.floor).toLowerCase().includes(q));
+    listEl.innerHTML = m.map(p => '<div data-id="'+p.id+'">'+p.name+'<small>'+fl(p.floor)+'</small></div>').join("") || '<div>No match</div>';
+    listEl.style.display = "block";
+  };
+  inputEl.addEventListener("input", () => { sel[key] = null; show(); });
+  inputEl.addEventListener("focus", show);
+  listEl.addEventListener("mousedown", e => {
+    const d = e.target.closest("[data-id]"); if (!d) return;
+    e.preventDefault(); setPlace(key, d.dataset.id);
+  });
+  inputEl.addEventListener("blur", () => setTimeout(() => listEl.style.display = "none", 150));
+}
+function setPlace(key, id){
+  const p = byId(id); if (!p) return;
+  sel[key] = id; $(key).value = p.name + " (" + fl(p.floor) + ")";
+  $(key === "from" ? "fl" : "tl").style.display = "none"; $(key).blur();
+}
+searchBox("from", $("from"), $("fl"));
+searchBox("to", $("to"), $("tl"));
+
+function parseCode(text){
+  const t = String(text).trim();
+  const id = decodeURIComponent(t.includes("#") ? t.split("#").pop() : t);
+  return byId(id) ? id : null;
+}
+function fromHash(){
+  const id = parseCode(location.hash.slice(1));
+  if (id){ setPlace("from", id); $("msg").textContent = "✅ Location set from QR: " + byId(id).name; }
+}
+window.addEventListener("hashchange", fromHash); fromHash();
+
+/* ---- in-app scanner ---- */
+let scanner = null;
+async function stopScan(){
+  if (scanner){ try{ await scanner.stop(); scanner.clear(); }catch(_){} scanner = null; }
+  $("reader").hidden = true; $("scan").textContent = "📷 Scan QR to set my location";
+}
+$("scan").onclick = async () => {
+  if (scanner){ return stopScan(); }
+  if (typeof Html5Qrcode === "undefined"){ $("msg").textContent = "Scanner failed to load. Use your phone camera app instead."; return; }
+  $("reader").hidden = false; $("scan").textContent = "✖ Close scanner"; $("msg").textContent = "Point the camera at a QR code…";
+  scanner = new Html5Qrcode("reader");
+  try{
+    await scanner.start({facingMode:"environment"}, {fps:10, qrbox:220}, async text => {
+      const id = parseCode(text);
+      if (id){ setPlace("from", id); $("msg").textContent = "✅ You are at " + byId(id).name; await stopScan(); }
+      else $("msg").textContent = "That QR isn’t from this building. Try another.";
+    });
+  }catch(e){
+    $("msg").textContent = "Camera unavailable (needs https and camera permission). Use your phone’s camera app to scan, or search below.";
+    await stopScan();
+  }
+};
+
+function route(a, b, liftOnly){
+  if (a.id === b.id) return {sum:"You are already there 🎉", steps:[]};
+  if (a.floor === b.floor) return {sum:"Same floor · about 2 min", steps:[
+    "Go to the lift lobby (" + a.hint + " from there).",
+    "From the lobby, <b>"+b.name+"</b> is "+b.hint+".", "You have arrived 🎉"]};
+  const n = Math.abs(b.floor - a.floor), up = b.floor > a.floor;
+  const mode = liftOnly ? "lift" : (n === 1 ? "stairs or lift" : "lift");
+  return {sum: fl(a.floor)+" → "+fl(b.floor)+" · about "+(2+n*1.5)+" min", steps:[
+    "Leave <b>"+a.name+"</b> and walk to the lift lobby ("+a.hint+").",
+    "Take the <b>"+mode+"</b> "+(up?"up":"down")+" <b>"+n+" floor"+(n>1?"s":"")+"</b> to <b>"+fl(b.floor)+"</b>.",
+    "Exit. <b>"+b.name+"</b> is "+b.hint+".", "You have arrived 🎉"]};
+}
+$("go").onclick = () => {
+  const a = byId(sel.from), b = byId(sel.to), out = $("out");
+  out.hidden = false;
+  if (!a || !b){ out.textContent = "Pick both From and Where to from the search lists."; return; }
+  const r = route(a, b, $("acc").checked);
+  out.innerHTML = '<div class="sum">'+r.sum+'</div><ol>'+r.steps.map(s => "<li><span>"+s+"</span></li>").join("")+'</ol>';
+  out.scrollIntoView({behavior:"smooth"});
+};
+
+$("base").value = location.href.split("#")[0];
+$("mk").onclick = () => {
+  const base = $("base").value.split("#")[0], box = $("qrs"); box.innerHTML = "";
+  PLACES.forEach(p => {
+    const q = qrcode(0, "M"); q.addData(base + "#" + p.id); q.make();
+    const d = document.createElement("div"); d.className = "qr";
+    d.innerHTML = '<img alt="QR for '+p.name+'" src="'+q.createDataURL(6,2)+'"><div><b>'+p.name+'</b><br>'+fl(p.floor)+'</div>';
+    box.appendChild(d);
+  });
+};
+</script>
+</body>
+</html>
